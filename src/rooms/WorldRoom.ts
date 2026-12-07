@@ -1,6 +1,6 @@
 import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
-import { DISTANCE_MAX, GUEST_ID_PREFIX, SPIN_BUY, SPINS_MAX, LEADERBOARD_EVERY_MS, NAME_MAX, PFP_MAX_LEN, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
+import { GUEST_ID_PREFIX, SPIN_BUY, SPINS_MAX, LEADERBOARD_EVERY_MS, NAME_MAX, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
 import { getPlayers, type PlayerDoc } from "../db.js";
 import { sanitizeProgress } from "../sanitize.js";
 import { accrue, spinOnce, spinStateFrom, type SpinState } from "../spin.js";
@@ -13,16 +13,11 @@ function sanitizeName(raw: unknown): string {
   return typeof raw === "string" ? raw.slice(0, NAME_MAX) : "";
 }
 
-function sanitizePfp(raw: unknown): string {
-  return typeof raw === "string" && raw.length <= PFP_MAX_LEN && /^https?:\/\//i.test(raw) ? raw : "";
-}
-
 /**
  * Room every client joins via `client.joinOrCreate("world", { userId, username })`. Loads and
- * saves each signed-in player's progress (MongoDB, see db.ts) -- the client keeps no save of its
- * own, so this is the only place progress lives. The game is client-authoritative: no gameplay
- * rules live here, saves are only bounded (sanitize.ts). Full rooms spill into a fresh one
- * automatically (maxClients).
+ * saves each signed-in player's progress (MongoDB, see db.ts) and relays what the others draw in
+ * the hub (presence.ts). The game is client-authoritative: no gameplay rules live here, saves are
+ * only bounded (sanitize.ts). Full rooms spill into a fresh one automatically (maxClients).
  */
 export class WorldRoom extends Room<{ state: WorldState }> {
   state = new WorldState();
@@ -57,13 +52,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       if (!userId) return;
       const players = getPlayers();
       if (!players) return; // Mongo unset/unreachable -- degrade silently
-      // The personal best, the dungeon stage and the tutorial only ever go up ($max), so a stale
+      // The dungeon stage, the tutorial, playtime and guns forged only ever go up ($max), so a stale
       // or replayed save can't lower them (nor bring a finished tutorial's arrows back).
-      const { bestDistance, stage, tutorial, ...rest } = patch;
+      const { stage, tutorial, playtime, forges, ...rest } = patch;
       const max = {
-        ...(bestDistance !== undefined && { bestDistance }),
         ...(stage !== undefined && { stage }),
         ...(tutorial !== undefined && { tutorial }),
+        ...(playtime !== undefined && { playtime }),
+        ...(forges !== undefined && { forges }),
       };
       try {
         await players.updateOne(
@@ -162,17 +158,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       if (rollAdvent(s)) void this.saveAdvent(client.sessionId, s);
       client.send("advent", adventView(s));
     },
-    // The sender's race, relayed through the roster so everyone draws them on the distance bar and
-    // podium: { racing, distance (studs this race) }, a few times a second while racing.
-    race: (client: Client, msg: { racing?: unknown; distance?: unknown }) => {
-      const p = this.state.players.get(client.sessionId);
-      if (!p) return;
-      p.racing = msg?.racing === true;
-      const d = msg?.distance;
-      p.distance = p.racing && typeof d === "number" && Number.isFinite(d) ? Math.min(DISTANCE_MAX, Math.max(0, d)) : 0;
-    },
     // Presence (presence.ts): the sender's pose ~10x/s, its equipped gear and its Bloxity look,
-    // relayed through the roster so everyone draws them in the world (client remotePlayers.js).
+    // relayed through the roster so everyone draws them in the hub (client multiplayer/).
     pose: (client: Client, msg: unknown) => {
       const p = this.state.players.get(client.sessionId);
       if (p) applyPose(p, msg);
@@ -187,11 +174,10 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     },
     // Re-states identity after a login/logout that happens AFTER join (a guest who signs in
     // mid-session). The server answers with progress/noProgress for the new identity.
-    identify: (client: Client, msg: { username?: string; userId?: string; pfp?: string }) => {
+    identify: (client: Client, msg: { username?: string; userId?: string }) => {
       const p = this.state.players.get(client.sessionId);
       if (!p) return;
       if (typeof msg?.username === "string") p.username = sanitizeName(msg.username);
-      if (typeof msg?.pfp === "string") p.pfp = sanitizePfp(msg.pfp);
       if (typeof msg?.userId === "string") this.setUserId(client, p, msg.userId);
     },
   };
@@ -204,7 +190,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     }, LEADERBOARD_EVERY_MS);
   }
 
-  // `leaderboard` { boards: { rebirths|trophies|energy|playtime: [{ name, value }] }, ranks: { stat: n | null } }.
+  // `leaderboard` { boards: { damage|forges|playtime|cash: [{ name, value }] }, ranks: { stat: n | null } }.
   private async sendLeaderboard(client: Client) {
     const userId = this.userIds.get(client.sessionId) ?? "";
     const [boards, ranks] = await Promise.all([topBoards(), ranksOf(userId)]);
@@ -216,10 +202,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     }
   }
 
-  onJoin(client: Client, options?: { username?: string; userId?: string; pfp?: string; pose?: unknown; loadout?: unknown; avatar?: string }) {
+  onJoin(client: Client, options?: { username?: string; userId?: string; pose?: unknown; loadout?: unknown; avatar?: string }) {
     const p = new PlayerState();
     p.username = sanitizeName(options?.username);
-    p.pfp = sanitizePfp(options?.pfp);
     // Presence from the join options, so the others draw the newcomer right away.
     applyPose(p, options?.pose);
     applyLoadout(p, options?.loadout);

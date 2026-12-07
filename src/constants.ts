@@ -1,16 +1,14 @@
 // Keep in step with the client's src/config.js by hand.
-export const ROOM_MAX_CLIENTS = 50;
+export const ROOM_MAX_CLIENTS = 20;
 
 // Longest accepted strings.
 export const NAME_MAX = 64;
-// Profile picture URL (Bloxity `pfp`), relayed so other players can draw it.
-export const PFP_MAX_LEN = 512;
 // Presence (presence.ts): the Bloxity avatar JSON relayed for the others to draw, the most pets
-// drawn per player, and the pose bounds (|x|, |y| and z up to `xy` m; z down to -`z` m: a race's
-// track runs far down -Z; speed in m/s).
+// drawn per player (client PETS.slots + 1), and the pose bounds (|x|, |y|, |z| in m: the Forge set
+// and the Dungeon sit 4000 m from the hub; speed in m/s).
 export const AVATAR_MAX_LEN = 3000;
-export const PRESENCE_PETS_MAX = 8;
-export const POSE_BOUNDS = { xy: 5000, z: 1e8, speed: 2000 };
+export const PRESENCE_PETS_MAX = 4;
+export const POSE_BOUNDS = { xyz: 10_000, speed: 100 };
 
 // Colyseus drops the whole connection for a WebSocket message above this (default 4 KB).
 export const MAX_PAYLOAD_BYTES = 128 * 1024;
@@ -19,23 +17,15 @@ export const MAX_PAYLOAD_BYTES = 128 * 1024;
 export const RECONNECT_SECONDS = 20;
 
 // Upper bounds for saved values, so a forged payload cannot store a bogus number. Generous
-// ceilings, not game rules: the dearest engine costs ~3.6e28 Wins (client ENGINE gems).
-export const CURRENCY_MAX = 1e33; // trophies (Wins), gems, lightning (energy)
+// ceilings, not game rules.
+export const CURRENCY_MAX = 1e33; // Cash, tokens
 export const REBIRTHS_MAX = 1e9;
-export const DISTANCE_MAX = 1e15; // personal best race distance, studs
 export const PLAY_SECONDS_MAX = 31_536_000; // ~1 year
-
-// Owned catalog ids (client BOATS.list ~20, ENGINE ~34, PARTNER ~20, TRAILS ~29), with slack.
+export const FORGES_MAX = 1e9; // guns ever forged
+// Owned catalog ids (guns, armor, auras), with slack; pets owned (client PETS.max is lower).
 export const OWNED_MAX = 256;
-// Pets (client PETS): at most PETS_MAX owned, PET_TIERS_MAX craft tiers, slots / storage the
-// counters can grow to.
 export const PETS_MAX = 1000;
-export const PET_TIERS_MAX = 16;
-export const PET_SLOTS_MAX = 50;
-// Online Gifts (client GIFTS.list, 12 of them): claimed indexes and potion counts.
-export const GIFTS_MAX = 64;
-export const POTION_KINDS_MAX = 32;
-export const POTION_COUNT_MAX = 1e9;
+
 // Daily Reward (client DAILY.days): days in one calendar cycle.
 export const DAILY_DAYS = 28; // client DAILY.days.length
 
@@ -62,15 +52,16 @@ export const SPIN_PITY = 100; // client WHEEL.pity
 // Spins the client may buy at once (it pays Cash first; a refused buy is refunded).
 export const SPIN_BUY = [1, 3, 10];
 
-// Leaderboards (leaderboard.ts; client plaza.js boards): the saved doc fields ranked (Rebirth,
-// Wins, Power, Playtime), rows per board and how often the lists are re-read and re-sent.
-export const LEADERBOARD_STATS = ["rebirths", "trophies", "energy", "playtime"] as const;
+// Leaderboards (leaderboard.ts; client hub/attractions.js boards): the saved doc fields ranked
+// (Power = damage, Forged, Playtime, Cash), rows per board and how often the lists are re-read and
+// re-sent.
+export const LEADERBOARD_STATS = ["damage", "forges", "playtime", "cash"] as const;
 export type LeaderboardStat = (typeof LEADERBOARD_STATS)[number];
 export const LEADERBOARD_SIZE = 10;
 export const LEADERBOARD_EVERY_MS = 60 * 1000;
 
-// Ids from the client's catalogs (boats, engines incl. `ladder-N`, partners, trails, pet kinds,
-// potions): camelCase slugs, so nothing odd is stored.
+// Ids from the client's catalogs (guns, ores, armor, auras, titles, items, pet kinds): slugs, so
+// nothing odd is stored.
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
 // The client's per-browser fallback id for players who are not signed in to Bloxity.
