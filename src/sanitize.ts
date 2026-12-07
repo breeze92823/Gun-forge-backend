@@ -2,8 +2,9 @@ import {
   CURRENCY_MAX, REBIRTHS_MAX, PLAY_SECONDS_MAX, FORGES_MAX, OWNED_MAX, PETS_MAX, ID_PATTERN,
   STAT_MAX, LEVEL_MAX, UPGRADES_MAX, UPGRADE_BUYS_MAX, LANES_MAX, ORES_MAX, STAGE_MAX, TUTORIAL_DONE,
   FORGED_MAX, RARITY_MAX, FORGED_MULT_MAX, BOOST_MAX, ITEM_COUNT_MAX, META_IDS_MAX, KILLS_MAX,
+  GUN_LEVEL_MAX, PERKS_MAX, PERK_VALUE_MAX, ENCHANT_ROLLS_MAX, QUEST_COUNT_MAX, QUEST_CLAIMS_MAX, QUEST_STEPS_MAX,
 } from "./constants.js";
-import type { ForgedGun, GunPet, PlayerDoc } from "./db.js";
+import type { ForgedGun, GunPerk, GunPet, PlayerDoc, QuestProgress } from "./db.js";
 
 export function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -61,9 +62,41 @@ export function sanitizeForged(raw: unknown): ForgedGun[] {
       v: finite(g.v) ? clampNum(g.v, CURRENCY_MAX) : 0,
       s: finite(g.s) ? clampInt(g.s, 1e9) : 0,
       l: g.l === true,
+      ...gunExtras(g),
     });
   }
   return out;
+}
+
+// Workshop level, Enchant perks and roll count: only stored once used.
+function gunExtras(g: Record<string, unknown>): Pick<ForgedGun, "u" | "e" | "ec"> {
+  const out: Pick<ForgedGun, "u" | "e" | "ec"> = {};
+  if (finite(g.u) && g.u >= 1) out.u = clampInt(g.u, GUN_LEVEL_MAX);
+  if (Array.isArray(g.e)) {
+    const e: GunPerk[] = g.e
+      .filter((p): p is Record<string, unknown> => isObject(p) && isId(p.k) && finite(p.v))
+      .slice(0, PERKS_MAX)
+      .map((p) => ({ k: p.k as string, v: clampNum(p.v as number, PERK_VALUE_MAX), t: finite(p.t) ? clampInt(p.t, 9) : 0 }));
+    if (e.length) out.e = e;
+  }
+  if (finite(g.ec) && g.ec >= 1) out.ec = clampInt(g.ec, ENCHANT_ROLLS_MAX);
+  return out;
+}
+
+// Quest counters (client meta/quests.js).
+const QUEST_KEY = /^[dw][0-9]{1,8}$/;
+export function sanitizeQuests(raw: unknown): QuestProgress | undefined {
+  if (!isObject(raw)) return undefined;
+  const key = (v: unknown) => (typeof v === "string" && QUEST_KEY.test(v) ? v : "");
+  const claims = Array.isArray(raw.dc) ? raw.dc.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < QUEST_CLAIMS_MAX) : [];
+  return {
+    d: key(raw.d),
+    dn: numRecord(raw.dn, QUEST_COUNT_MAX, true, 32),
+    dc: [...new Set(claims)],
+    w: key(raw.w),
+    wn: numRecord(raw.wn, QUEST_COUNT_MAX, true, 32),
+    ws: finite(raw.ws) ? clampInt(raw.ws, QUEST_STEPS_MAX) : 0,
+  };
 }
 
 // Gun Forge's own fields (client state.js snapshot()).
@@ -150,4 +183,6 @@ function sanitizeMeta(raw: Record<string, unknown>, out: Partial<PlayerDoc>) {
   if (raw.gun2 === "" || isId(raw.gun2)) out.gun2 = raw.gun2 as string;
   if (typeof raw.autoOwned === "boolean") out.autoOwned = raw.autoOwned;
   if (finite(raw.spinDeal)) out.spinDeal = clampInt(raw.spinDeal, 1e7, -1);
+  const quests = sanitizeQuests(raw.quests);
+  if (quests) out.quests = quests;
 }

@@ -105,4 +105,21 @@ describe("sanitize gun forge meta", () => {
     assert.strictEqual(out.trainGun, "f-abc");
     assert.strictEqual((out as any).adventOpened, undefined, "server-only");
   });
+
+  it("keeps Workshop levels, Enchant perks and quest counters, bounded", () => {
+    const out = sanitizeProgress({
+      forged: [
+        { id: "f-aaaaaa", t: "rifle", r: 4, o: "gold", n: "Gun", m: 6, q: 4, v: 100, s: 1, l: false, u: 250, ec: 3.7,
+          e: [{ k: "dmg", v: 0.12, t: 2 }, { k: "Bad Id!", v: 1, t: 0 }, { k: "crit", v: 99, t: 20 }] },
+        { id: "f-bbbbbb", t: "rifle", r: 1, o: "iron", n: "Plain", m: 2, q: 3, v: 10, s: 2, l: false, u: 0, e: [] },
+      ],
+      quests: { d: "d20431", dn: { kill: 12, forge: -3 }, dc: [0, 2, 2, 9, 40], w: "nope!", wn: { train: 1e12 }, ws: 999 },
+    })!;
+    const [a, b] = out.forged!;
+    assert.strictEqual(a.u, 100);
+    assert.strictEqual(a.ec, 3);
+    assert.deepStrictEqual(a.e, [{ k: "dmg", v: 0.12, t: 2 }, { k: "crit", v: 10, t: 9 }]);
+    assert.ok(!("u" in b) && !("e" in b) && !("ec" in b), "unused extras are left out");
+    assert.deepStrictEqual(out.quests, { d: "d20431", dn: { kill: 12 }, dc: [0, 2, 9], w: "", wn: { train: 1e9 }, ws: 64 });
+  });
 });

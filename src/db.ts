@@ -62,6 +62,7 @@ export interface PlayerDoc {
   gun2?: string;
   autoOwned?: boolean;
   spinDeal?: number; // UTC day the wheel's daily deal was used
+  quests?: QuestProgress; // client meta/quests.js
   adventLocal?: { year: number; opened: number[]; gifts: number[] }; // only for browser saves; ignored here
   // Daily Reward (daily.ts): written by the server only, never by saveProgress.
   dailyDay?: number; // days unlocked this cycle
@@ -84,6 +85,24 @@ export interface ForgedGun {
   v: number;
   s: number;
   l: boolean;
+  u?: number; // Workshop level
+  e?: GunPerk[]; // Enchant perks
+  ec?: number; // Enchant rolls so far
+}
+export interface GunPerk {
+  k: string; // perk id (client ENCHANT.perks)
+  v: number; // value (a fraction)
+  t: number; // tier index
+}
+// Quest counters (client meta/quests.js): the UTC day / week they belong to ("d20431" / "w2919"),
+// counters per kind, daily quests claimed (indexes, 9 = the bonus), weekly steps claimed.
+export interface QuestProgress {
+  d: string;
+  dn: Record<string, number>;
+  dc: number[];
+  w: string;
+  wn: Record<string, number>;
+  ws: number;
 }
 
 // A Gun Forge pet: id "p-xxxxxx", kind (client PETS.list id), equipped, locked.

@@ -1,6 +1,6 @@
 import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
-import { GUEST_ID_PREFIX, SPIN_BUY, SPINS_MAX, LEADERBOARD_EVERY_MS, NAME_MAX, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
+import { GUEST_ID_PREFIX, SPIN_BUY, SPINS_MAX, LEADERBOARD_EVERY_MS, NAME_MAX, RECONNECT_SECONDS, REPLACED_CODE, ROOM_MAX_CLIENTS } from "../constants.js";
 import { getPlayers, type PlayerDoc } from "../db.js";
 import { sanitizeProgress } from "../sanitize.js";
 import { accrue, spinOnce, spinStateFrom, type SpinState } from "../spin.js";
@@ -8,6 +8,10 @@ import { adventFields, adventView, openDoor, openGift, readAdvent, rollAdvent, t
 import { claimDaily, dailyFields, dailyView, readDaily, rollDaily, skipDaily, type DailyState } from "../daily.js";
 import { applyAvatar, applyLoadout, applyPose } from "../presence.js";
 import { ranksOf, topBoards } from "../leaderboard.js";
+import { mustVerify, verifyIdentity } from "../boxity/auth.js";
+import { verifyAdToken } from "../boxity/ads.js";
+import { checkBadges, forgetBadges, joinBadges } from "../boxity/badges.js";
+import { noteProgress } from "../boxity/report.js";
 
 function sanitizeName(raw: unknown): string {
   return typeof raw === "string" ? raw.slice(0, NAME_MAX) : "";
@@ -41,6 +45,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // sessionId -> Advent Calendar state (advent.ts), read with the save (guests: the session only).
   private advents = new Map<string, AdventState>();
 
+  // sessionId -> number of the latest identity check, so a slow answer never undoes a newer one.
+  private checks = new Map<string, number>();
+
   messages = {
     // Debounced push of the client's whole progress. Upserts, so a first save creates the document.
     saveProgress: async (client: Client, msg: unknown) => {
@@ -72,9 +79,26 @@ export class WorldRoom extends Room<{ state: WorldState }> {
           },
           { upsert: true },
         );
+        noteProgress(userId, patch);
+        void checkBadges(userId, patch);
       } catch (err) {
         console.warn("[WorldRoom] saveProgress failed", err);
       }
+    },
+    // A rewarded ad's reward: { id: "spin" | "revive", token }. Granted only for a token Boxity
+    // confirms; answers `adRewardResult` { ok, id }. A spin is added here, a revive is the client's.
+    adReward: async (client: Client, msg: { id?: unknown; token?: unknown }) => {
+      const id = msg?.id === "spin" || msg?.id === "revive" ? msg.id : "";
+      const ok = !!id && (await verifyAdToken(msg.token));
+      const s = this.spinStates.get(client.sessionId);
+      if (ok && id === "spin" && s) {
+        s.spins = Math.min(SPINS_MAX, s.spins + 1);
+        const now = Date.now();
+        accrue(s, now);
+        await this.saveSpins(client.sessionId, s);
+        client.send("spins", this.spinView(s, now));
+      }
+      client.send("adRewardResult", { ok, id });
     },
     // Claims Daily Reward day `msg.day` (0-based). The server decides: answers `dailyResult`
     // { ok, day, ...state }; the client only grants the reward on ok.
@@ -174,11 +198,11 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     },
     // Re-states identity after a login/logout that happens AFTER join (a guest who signs in
     // mid-session). The server answers with progress/noProgress for the new identity.
-    identify: (client: Client, msg: { username?: string; userId?: string }) => {
+    identify: (client: Client, msg: { username?: string; userId?: string; token?: unknown }) => {
       const p = this.state.players.get(client.sessionId);
       if (!p) return;
       if (typeof msg?.username === "string") p.username = sanitizeName(msg.username);
-      if (typeof msg?.userId === "string") this.setUserId(client, p, msg.userId);
+      if (typeof msg?.userId === "string") this.identifyAs(client, p, msg.userId, msg.token);
     },
   };
 
@@ -202,7 +226,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     }
   }
 
-  onJoin(client: Client, options?: { username?: string; userId?: string; pose?: unknown; loadout?: unknown; avatar?: string }) {
+  onJoin(client: Client, options?: { username?: string; userId?: string; token?: unknown; pose?: unknown; loadout?: unknown; avatar?: string }) {
     const p = new PlayerState();
     p.username = sanitizeName(options?.username);
     // Presence from the join options, so the others draw the newcomer right away.
@@ -210,12 +234,28 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     applyLoadout(p, options?.loadout);
     applyAvatar(p, options);
     this.state.players.set(client.sessionId, p);
-    this.setUserId(client, p, typeof options?.userId === "string" ? options.userId : "");
+    this.identifyAs(client, p, typeof options?.userId === "string" ? options.userId : "", options?.token);
+  }
+
+  // Local dev and tests take the claimed id; production only the id Boxity confirms for the token.
+  private identifyAs(client: Client, p: PlayerState, claimed: string, token: unknown) {
+    if (!mustVerify()) return this.setUserId(client, p, claimed);
+    const sid = client.sessionId;
+    const check = (this.checks.get(sid) ?? 0) + 1;
+    this.checks.set(sid, check);
+    this.loaded.delete(sid); // no writes until the new identity is confirmed and read
+    void verifyIdentity(token).then((userId) => {
+      if (this.checks.get(sid) !== check || this.state.players.get(sid) !== p) return;
+      if (userId === null) return client.send("serverError", {});
+      this.identified.delete(sid); // always answer: the client is waiting for this identity
+      this.setUserId(client, p, userId);
+    });
   }
 
   // A deliberate `room.leave()` closes with CONSENTED -- drop the player at once. Anything
   // else (WiFi blip, backgrounded tab) gets RECONNECT_SECONDS to reconnect with the same session.
   async onLeave(client: Client, code?: number) {
+    if (!this.state.players.has(client.sessionId)) return; // already dropped (replaced)
     if (code === CloseCode.CONSENTED) {
       void this.stampLastSeen(client.sessionId);
       this.forgetSession(client.sessionId);
@@ -243,6 +283,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
   // Drops a session's per-connection bookkeeping.
   private forgetSession(sessionId: string) {
+    const userId = this.userIds.get(sessionId);
+    if (userId) forgetBadges(userId);
+    this.checks.delete(sessionId);
     this.state.players.delete(sessionId);
     this.userIds.delete(sessionId);
     this.identified.delete(sessionId);
@@ -309,9 +352,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     }
   }
 
-  // Client-trusted Bloxity user id (guest ids are dropped, see GUEST_ID_PREFIX). A forged id can
-  // only read/overwrite the SENDER's own save (there is no cross-player read in `saveProgress`).
-  // Called from both onJoin and `identify`; answers with progress / noProgress / serverError.
+  // `raw` is the account id from identifyAs (verified in production; guest ids are dropped, see
+  // GUEST_ID_PREFIX). Answers with progress / noProgress / serverError.
   private setUserId(client: Client, p: PlayerState, raw: string) {
     let userId = raw.slice(0, 128);
     // Guests (client-made `guest-...` ids) get no identity: nothing is loaded or saved for them.
@@ -323,6 +365,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.loaded.delete(client.sessionId); // no writes until the new identity's save is read
     this.spinStates.delete(client.sessionId); // nor spins
     p.signedIn = !!userId;
+    p.uid = userId;
 
     if (userId) {
       // Evict any OTHER live session already claiming this account, so one account never has
@@ -334,7 +377,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         const stale = this.clients.find((c) => c.sessionId === sid);
         if (stale) {
           try {
-            stale.leave(CloseCode.CONSENTED);
+            stale.leave(REPLACED_CODE);
           } catch {
             // Already gone -- nothing to clean up.
           }
@@ -369,6 +412,11 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     if (this.state.players.get(client.sessionId) !== p || (this.userIds.get(client.sessionId) ?? "") !== userId) return;
 
     this.loaded.add(client.sessionId);
+    if (userId) {
+      const save = doc as unknown as Record<string, unknown> | null;
+      noteProgress(userId, save);
+      void joinBadges(userId, save);
+    }
     const now = Date.now();
     const spin = spinStateFrom(doc, now);
     this.spinStates.set(client.sessionId, spin);

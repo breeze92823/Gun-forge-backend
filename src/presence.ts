@@ -23,6 +23,9 @@ export function applyPose(p: PlayerState, msg: unknown): void {
   if (finite(m.speed)) p.speed = clamp(m.speed, 0, speed);
 }
 
+// A playing Boxity emote: catalogue id, plus a counter so the same one can play again.
+const EMOTE = /^([A-Za-z0-9]{1,40}(:\d{1,4})?)?$/;
+
 // `loadout` { area, gun, title, aura, helmet, chest, pets: [kind] }: where the player is (clients
 // only draw players in the hub) and the equipped look ("" = none). Pets travel joined by commas,
 // capped at PRESENCE_PETS_MAX.
@@ -34,6 +37,7 @@ export function applyLoadout(p: PlayerState, msg: unknown): void {
     if (v === "" || isId(v)) p[key] = v as string;
   }
   if (m.gun === "" || (typeof m.gun === "string" && GUN_LOOK.test(m.gun))) p.gun = m.gun;
+  if (typeof m.emote === "string" && EMOTE.test(m.emote)) p.emote = m.emote;
   if (Array.isArray(m.pets)) p.pets = m.pets.filter(isId).slice(0, PRESENCE_PETS_MAX).join(",");
 }
 

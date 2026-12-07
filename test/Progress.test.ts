@@ -4,6 +4,7 @@ import type { ColyseusTestServer } from "@colyseus/testing";
 import type appConfig from "../src/app.config.js";
 import { WorldState } from "../src/rooms/schema/WorldState.js";
 import { __setPlayersForTest } from "../src/db.js";
+import { REPLACED_CODE } from "../src/constants.js";
 import { fakePlayers, sleep } from "./fakePlayers.js";
 import { testServer } from "./server.js";
 
@@ -35,6 +36,21 @@ describe("progress", () => {
     assert.strictEqual(doc.forges, 8);
     assert.strictEqual(doc.username, "Ann");
     assert.ok(!("hack" in doc));
+  });
+
+  it("closes an account's older session with the code that stops it rejoining", async () => {
+    const fake = fakePlayers();
+    __setPlayersForTest(fake);
+    const room = await colyseus.createRoom<WorldState>("world", {});
+    const first = await colyseus.connectTo(room, { userId: "dup" });
+    let code = 0;
+    first.onLeave((c: number) => (code = c));
+    fake.release();
+    await sleep(150);
+    const second = await colyseus.connectTo(room, { userId: "dup" });
+    await sleep(200);
+    assert.strictEqual(code, REPLACED_CODE);
+    assert.deepStrictEqual([...room.state.players.keys()], [second.sessionId]);
   });
 
   it("creates a new account's save and never saves a guest", async () => {

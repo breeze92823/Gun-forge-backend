@@ -13,6 +13,10 @@ export const POSE_BOUNDS = { xyz: 10_000, speed: 100 };
 // Colyseus drops the whole connection for a WebSocket message above this (default 4 KB).
 export const MAX_PAYLOAD_BYTES = 128 * 1024;
 
+// Close code for a session whose account joined again elsewhere (client NET.replacedCode): that
+// client must not rejoin, or the two would keep throwing each other out.
+export const REPLACED_CODE = 4100;
+
 // How long a dropped connection (WiFi blip, backgrounded tab) may reconnect with the same session.
 export const RECONNECT_SECONDS = 20;
 
@@ -100,3 +104,12 @@ export const ADVENT_GIFTS = [7, 14, 21, 25];
 export const ITEM_COUNT_MAX = 9999;
 export const META_IDS_MAX = 512; // Index keys seen / claimed
 export const KILLS_MAX = 1e12;
+// Workshop + Enchant (client WORKSHOP, ENCHANT): gun upgrade level, perks per gun, perk value, rolls.
+export const GUN_LEVEL_MAX = 100;
+export const PERKS_MAX = 4;
+export const PERK_VALUE_MAX = 10;
+export const ENCHANT_ROLLS_MAX = 1e6;
+// Quests (client QUESTS): counter ceiling, claimed entries, weekly steps.
+export const QUEST_COUNT_MAX = 1e9;
+export const QUEST_CLAIMS_MAX = 16;
+export const QUEST_STEPS_MAX = 64;

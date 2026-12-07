@@ -6,6 +6,7 @@ export const PlayerState = schema(
   {
     username: t.string().default(""), // client-reported Bloxity displayName/username, not validated
     signedIn: t.boolean().default(false), // has a Bloxity id: only signed-in players are saved
+    uid: t.string().default(""), // the signed-in account id, so clients put chat bubbles on the right head
     // Presence (presence.ts, `pose` / `loadout` / `setAvatar`): what the others draw in the hub.
     x: t.float32().default(0), // feet position, m
     y: t.float32().default(0),
@@ -19,6 +20,7 @@ export const PlayerState = schema(
     helmet: t.string().default(""),
     chest: t.string().default(""),
     pets: t.string().default(""), // equipped pet kinds "kind,kind" (client PETS.list)
+    emote: t.string().default(""), // playing Boxity emote "id:n", "" = none
     avatar: t.string().default(""), // Bloxity look JSON { equipped, proportions, skin }, "" = default
   },
   "PlayerState",
