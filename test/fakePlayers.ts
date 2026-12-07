@@ -4,9 +4,13 @@ import type { PlayerDoc } from "../src/db.js";
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Just what WorldRoom calls: findOne() and updateOne() (upsert, $set, $max, $setOnInsert), plus the
-// leaderboard's find({ f: { $gt } }).sort({ f: -1 }).limit(n).toArray() and countDocuments({ f: { $gt } }).
+// Just what WorldRoom calls: findOne(), deleteOne() and updateOne() (upsert, $set, $max, $setOnInsert), plus the
+// leaderboard's find({ f: { $gt }, _id: { $not } }).sort({ f: -1 }).limit(n).toArray() and countDocuments().
 // Reads wait for release(), so a test registers its message handlers before the load answers.
+type Filter = Record<string, { $gt?: number; $not?: RegExp }>;
+const matches = (filter: Filter) => (d: any) =>
+  Object.entries(filter).every(([f, c]) => (c.$not ? !c.$not.test(d[f]) : d[f] > c.$gt!));
+
 export function fakePlayers(seed: PlayerDoc[] = []) {
   const docs = new Map<string, PlayerDoc>(seed.map((d) => [d._id, d]));
   let release!: () => void;
@@ -19,9 +23,11 @@ export function fakePlayers(seed: PlayerDoc[] = []) {
       await gate;
       return docs.get(filter._id) ?? null;
     },
-    find(filter: Record<string, { $gt: number }>) {
-      const [field, { $gt }] = Object.entries(filter)[0];
-      let rows = [...docs.values()].filter((d: any) => d[field] > $gt);
+    async deleteOne(filter: { _id: string }) {
+      return { deletedCount: docs.delete(filter._id) ? 1 : 0 };
+    },
+    find(filter: Filter) {
+      let rows = [...docs.values()].filter(matches(filter));
       const cursor = {
         sort(by: Record<string, number>) {
           const [f, dir] = Object.entries(by)[0];
@@ -36,9 +42,8 @@ export function fakePlayers(seed: PlayerDoc[] = []) {
       };
       return cursor;
     },
-    async countDocuments(filter: Record<string, { $gt: number }>) {
-      const [field, { $gt }] = Object.entries(filter)[0];
-      return [...docs.values()].filter((d: any) => d[field] > $gt).length;
+    async countDocuments(filter: Filter) {
+      return [...docs.values()].filter(matches(filter)).length;
     },
     async updateOne(filter: { _id: string }, update: any, options: any) {
       const existing = docs.get(filter._id);

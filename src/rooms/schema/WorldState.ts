@@ -5,7 +5,7 @@ import { schema, t, type SchemaType } from "@colyseus/schema";
 export const PlayerState = schema(
   {
     username: t.string().default(""), // client-reported Bloxity displayName/username, not validated
-    signedIn: t.boolean().default(false), // has a Bloxity id: only signed-in players are saved
+    signedIn: t.boolean().default(false), // has a Bloxity id (false for guests)
     uid: t.string().default(""), // the signed-in account id, so clients put chat bubbles on the right head
     // Presence (presence.ts, `pose` / `loadout` / `setAvatar`): what the others draw in the hub.
     x: t.float32().default(0), // feet position, m

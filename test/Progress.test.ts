@@ -5,6 +5,7 @@ import type appConfig from "../src/app.config.js";
 import { WorldState } from "../src/rooms/schema/WorldState.js";
 import { __setPlayersForTest } from "../src/db.js";
 import { REPLACED_CODE } from "../src/constants.js";
+import { __resetLeaderboardForTest, topBoards } from "../src/leaderboard.js";
 import { fakePlayers, sleep } from "./fakePlayers.js";
 import { testServer } from "./server.js";
 
@@ -53,7 +54,7 @@ describe("progress", () => {
     assert.deepStrictEqual([...room.state.players.keys()], [second.sessionId]);
   });
 
-  it("creates a new account's save and never saves a guest", async () => {
+  it("creates a new account's save and never saves a weak guest id", async () => {
     const fake = fakePlayers();
     __setPlayersForTest(fake);
     const room = await colyseus.createRoom<WorldState>("world", {});
@@ -72,7 +73,7 @@ describe("progress", () => {
     await sleep(150);
     guest.send("saveProgress", { cash: 99 });
     await sleep(150);
-    assert.strictEqual(fake.docs.size, 1, "a guest is never written");
+    assert.strictEqual(fake.docs.size, 1, "a guessable guest id is never written");
     assert.strictEqual(room.state.players.get(guest.sessionId)?.signedIn, false);
   });
 
@@ -90,6 +91,62 @@ describe("progress", () => {
     await sleep(150);
     assert.strictEqual(got?.cash, 42);
     assert.strictEqual(room.state.players.get(c.sessionId)?.signedIn, true);
+  });
+
+  it("saves a guest under its secret id without showing it to others or ranking it", async () => {
+    const id = `guest-${"a1".repeat(16)}`;
+    const fake = fakePlayers();
+    __setPlayersForTest(fake);
+    __resetLeaderboardForTest();
+    const room = await colyseus.createRoom<WorldState>("world", {});
+    const c = await colyseus.connectTo(room, { userId: id });
+    let answer: any = null;
+    c.onMessage("noProgress", (m: any) => (answer = m));
+    fake.release();
+    await sleep(150);
+    assert.strictEqual(answer?.persist, true);
+    c.send("saveProgress", { cash: 99, damage: 40 });
+    await sleep(150);
+    assert.strictEqual(fake.docs.get(id)?.cash, 99);
+    const p = room.state.players.get(c.sessionId)!;
+    assert.deepStrictEqual([p.signedIn, p.uid], [false, ""]);
+    assert.deepStrictEqual((await topBoards(Date.now() + 1e9)).damage, []);
+    await c.leave();
+
+    // The emptied room closed itself: join a new one, as the client's matchmaking would.
+    // (A fresh gate, so the load can't answer before the handler is registered.)
+    const stored = fakePlayers([...fake.docs.values()]);
+    __setPlayersForTest(stored);
+    const again = await colyseus.connectTo(await colyseus.createRoom<WorldState>("world", {}), { userId: id });
+    let got: any = null;
+    again.onMessage("progress", (m: any) => (got = m));
+    stored.release();
+    await sleep(150);
+    assert.strictEqual(got?.cash, 99, "the guest's progress comes back from the server");
+  });
+
+  it("moves a guest save into a new account, once, and never over a stored one", async () => {
+    const id = `guest-${"b2".repeat(16)}`;
+    const fake = fakePlayers([
+      { _id: id, cash: 77, version: 1, updatedAt: new Date() },
+      { _id: "old", cash: 5, version: 1, updatedAt: new Date() },
+    ]);
+    __setPlayersForTest(fake);
+    const room = await colyseus.createRoom<WorldState>("world", {});
+    const c = await colyseus.connectTo(room, { userId: "old", guestId: id });
+    const got: number[] = [];
+    c.onMessage("progress", (m: any) => got.push(m.cash));
+    c.onMessage("noProgress", () => got.push(-1));
+    fake.release();
+    await sleep(150);
+    assert.ok(fake.docs.has(id), "an account with a save leaves the guest save alone");
+    c.send("identify", { userId: "fresh", guestId: id });
+    await sleep(150);
+    c.send("identify", { userId: "second", guestId: id });
+    await sleep(150);
+    assert.deepStrictEqual(got, [5, 77, -1]);
+    assert.strictEqual(fake.docs.get("fresh")?.cash, 77);
+    assert.ok(!fake.docs.has(id));
   });
 
   it("keeps saving off when the save could not be read", async () => {
@@ -152,7 +209,7 @@ describe("progress", () => {
     a = null;
     account.send("identify", { userId: "guest-zz" });
     await sleep(150);
-    assert.strictEqual(a?.persist, false, "a guest keeps its progress in the browser");
+    assert.strictEqual(a?.persist, false, "a guessable guest id is not stored");
 
     __setPlayersForTest(null);
     a = null;

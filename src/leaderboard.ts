@@ -1,11 +1,11 @@
-import { LEADERBOARD_EVERY_MS, LEADERBOARD_SIZE, LEADERBOARD_STATS, type LeaderboardStat } from "./constants.js";
+import { GUEST_ID_PREFIX, LEADERBOARD_EVERY_MS, LEADERBOARD_SIZE, LEADERBOARD_STATS, type LeaderboardStat } from "./constants.js";
 import { getPlayers } from "./db.js";
 
 // The hub's four leaderboard boards (client hub/attractions.js): the top LEADERBOARD_SIZE saved
 // players by Power (damage), guns forged, playtime and Cash, read from every saved doc. The top
 // lists are one shared cache per process (every room reads it), refreshed at most every
-// LEADERBOARD_EVERY_MS; each player's own rank is counted per refresh. Guests are never saved, so
-// they never appear (their rank is null).
+// LEADERBOARD_EVERY_MS; each player's own rank is counted per refresh. Guest saves are left out
+// (a guest never appears and has no rank).
 
 export interface LeaderRow {
   name: string;
@@ -13,6 +13,8 @@ export interface LeaderRow {
 }
 export type Boards = Record<LeaderboardStat, LeaderRow[]>;
 export type Ranks = Record<LeaderboardStat, number | null>;
+
+const ACCOUNTS = { $not: new RegExp(`^${GUEST_ID_PREFIX}`) };
 
 const empty = (): Boards => Object.fromEntries(LEADERBOARD_STATS.map((s): [string, LeaderRow[]] => [s, []])) as unknown as Boards;
 
@@ -42,7 +44,7 @@ async function readBoards(): Promise<Boards> {
   await Promise.all(
     LEADERBOARD_STATS.map(async (stat) => {
       const docs = await players
-        .find({ [stat]: { $gt: 0 } }, { projection: { username: 1, [stat]: 1 } })
+        .find({ [stat]: { $gt: 0 }, _id: ACCOUNTS }, { projection: { username: 1, [stat]: 1 } })
         .sort({ [stat]: -1 })
         .limit(LEADERBOARD_SIZE)
         .toArray();
@@ -64,7 +66,7 @@ export async function ranksOf(userId: string): Promise<Ranks> {
       LEADERBOARD_STATS.map(async (stat) => {
         const v = Number(doc[stat]);
         if (!(v > 0)) return;
-        ranks[stat] = (await players.countDocuments({ [stat]: { $gt: v } })) + 1;
+        ranks[stat] = (await players.countDocuments({ [stat]: { $gt: v }, _id: ACCOUNTS })) + 1;
       }),
     );
   } catch (err) {

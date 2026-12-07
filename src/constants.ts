@@ -69,8 +69,10 @@ export const LEADERBOARD_EVERY_MS = 60 * 1000;
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
 // The client's per-browser fallback id for players who are not signed in to Bloxity.
-// Guests are never persisted.
+// A guest is saved under that id, so it is also the key to the save: only a long random one is
+// stored, and it is never shown to other players.
 export const GUEST_ID_PREFIX = "guest-";
+export const GUEST_KEY_PATTERN = /^guest-[0-9a-f]{32}$/;
 
 // --- Gun Forge (client src/config.js: ECONOMY, HUB.lanes, DUNGEON, TUTORIAL) ----------------
 // Saved stats: Cash uses CURRENCY_MAX; damage, level and xp get their own ceilings.

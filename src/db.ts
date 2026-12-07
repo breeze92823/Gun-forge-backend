@@ -7,9 +7,9 @@ import { LEADERBOARD_STATS } from "./constants.js";
 // unreachable URI must degrade to "no persistence" rather than crash the room.
 
 // The persisted client state (what `saveProgress` carries, see sanitize.ts). This document is a
-// signed-in player's progress (the client also keeps a browser copy, which this one replaces).
+// player's progress, and the only copy of it: the browser keeps none.
 export interface PlayerDoc {
-  _id: string; // Bloxity user id -- see WorldRoom.ts (guests are never saved)
+  _id: string; // Bloxity user id, or a guest's secret "guest-..." id (see WorldRoom.ts)
   username?: string; // display name as of the last save
   rebirths?: number;
   autoRebirth?: boolean;
@@ -63,7 +63,7 @@ export interface PlayerDoc {
   autoOwned?: boolean;
   spinDeal?: number; // UTC day the wheel's daily deal was used
   quests?: QuestProgress; // client meta/quests.js
-  adventLocal?: { year: number; opened: number[]; gifts: number[] }; // only for browser saves; ignored here
+  adventLocal?: { year: number; opened: number[]; gifts: number[] }; // only for unsaved sessions; ignored here
   // Daily Reward (daily.ts): written by the server only, never by saveProgress.
   dailyDay?: number; // days unlocked this cycle
   dailyLast?: number; // UTC day index of the last unlock

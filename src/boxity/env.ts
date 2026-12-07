@@ -2,7 +2,7 @@
 // out the environment by itself, and prod is only the fallback when nothing was told.
 export const boxity = {
   apiUrl: () => (process.env.BLOXITY_API_URL || "https://api.bloxity.io").replace(/\/$/, ""),
-  gameSlug: () => process.env.BLOXITY_GAME_SLUG || "Gun-forge", // client GAME_SLUG
+  gameSlug: () => process.env.BLOXITY_GAME_SLUG || "gun-forge", // client GAME_SLUG
   gameId: () => process.env.BLOXITY_GAME_ID || "",
   reportToken: () => process.env.BLOXITY_REPORT_TOKEN || "",
 };
